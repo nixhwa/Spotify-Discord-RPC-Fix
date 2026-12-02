@@ -9,22 +9,22 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Spotify Discord RPC Fix"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 # Minimalist deep obsidian + Spotify green palette
 PALETTE = {
-    "bg_main": "#0B0B0E",
-    "bg_card": "#121216",
-    "bg_elevated": "#18181E",
-    "bg_hover": "#212129",
-    "border": "#22222A",
-    "border_strong": "#32323E",
+    "bg_main": "#09090B",
+    "bg_card": "#111114",
+    "bg_elevated": "#18181D",
+    "bg_hover": "#202027",
+    "border": "#1E1E24",
+    "border_strong": "#2C2C35",
     "accent": "#1DB954",
     "accent_hover": "#1ED760",
     "accent_pressed": "#169C46",
     "text_primary": "#F4F4F6",
-    "text_secondary": "#9898A6",
-    "text_muted": "#626270",
+    "text_secondary": "#8E8E9B",
+    "text_muted": "#585864",
     "status_green": "#1DB954",
     "status_yellow": "#F59B23",
     "status_red": "#E91429",
@@ -59,16 +59,22 @@ DOH_QUERY_DOMAINS: list[str] = [
     "login5.spotify.com",
 ]
 
-# Built-in curated SNI-proxy / SmartDNS / working IPv4 candidates
+# Built-in curated SNI-proxy / SmartDNS / community IPv4 candidates
 CURATED_CANDIDATE_IPS: list[str] = [
     "188.130.251.99",
     "50.7.85.220",
     "204.12.192.222",
+    "204.12.192.220",
     "95.81.117.88",
     "63.141.252.206",
+    "48.102.233.174",
+    "217.60.179.6",
+    "193.233.112.67",
+    "185.246.223.127",
+    "45.155.204.190",
+    "95.182.120.241",
     "178.215.238.111",
     "194.147.142.19",
-    "45.95.233.23",
     "193.26.157.66",
     "89.110.80.175",
 ]

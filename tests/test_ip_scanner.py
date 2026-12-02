@@ -1,18 +1,22 @@
-"""Unit tests for IP validation, certificate matching, HTTP probe parsing, and DoH parsing."""
+"""Unit tests for IP validation, certificate matching, HTTP/DNS parsing, and geoblock detection."""
 
 from __future__ import annotations
 
 from src.ip_scanner import (
     _match_spotify_cert_hostname,
     _parse_http_status_and_body,
+    build_dns_wire_query,
+    is_geoblock_response,
     is_valid_public_ipv4,
+    parse_dns_wire_response,
     parse_doh_answers,
+    parse_hosts_feed_spotify_ips,
 )
 
 
 def test_is_valid_public_ipv4() -> None:
     assert is_valid_public_ipv4("188.130.251.99") is True
-    assert is_valid_public_ipv4("50.7.85.220") is True
+    assert is_valid_public_ipv4("48.102.233.174") is True
     assert is_valid_public_ipv4("127.0.0.1") is False
     assert is_valid_public_ipv4("192.168.1.1") is False
     assert is_valid_public_ipv4("10.0.0.1") is False
@@ -27,14 +31,14 @@ def test_match_spotify_cert_hostname() -> None:
     assert ok is True
     assert "*.spotify.com" in detail
 
-    valid_exact = {"subjectAltName": (("DNS", "api.spotify.com"),)}
-    ok, _ = _match_spotify_cert_hostname(valid_exact, "api.spotify.com")
+    valid_exact = {"subjectAltName": (("DNS", "xpui.app.spotify.com"),)}
+    ok, _ = _match_spotify_cert_hostname(valid_exact, "xpui.app.spotify.com")
     assert ok is True
 
     isp_stub = {"subjectAltName": (("DNS", "*.blockpage.isp.ru"),)}
     ok, detail = _match_spotify_cert_hostname(isp_stub, "api.spotify.com")
     assert ok is False
-    assert "Чужой сертификат" in detail
+    assert "Чужой SSL" in detail
 
 
 def test_parse_http_status_and_body() -> None:
@@ -54,6 +58,14 @@ def test_parse_http_status_and_body() -> None:
     assert reason == "Forbidden"
 
 
+def test_is_geoblock_response() -> None:
+    assert is_geoblock_response(403)[0] is True
+    assert is_geoblock_response(451)[0] is True
+    assert is_geoblock_response(301, location="https://www.spotify.com/int/why-not-available/")[0] is True
+    assert is_geoblock_response(401)[0] is False
+    assert is_geoblock_response(302, location="https://open.spotify.com/")[0] is False
+
+
 def test_parse_doh_answers_filters_non_a_and_private_ips() -> None:
     payload = {
         "Answer": [
@@ -66,3 +78,24 @@ def test_parse_doh_answers_filters_non_a_and_private_ips() -> None:
     }
     assert parse_doh_answers(payload) == ["35.186.224.25"]
 
+
+def test_dns_wire_query_and_response() -> None:
+    q = build_dns_wire_query("api.spotify.com")
+    assert b"spotify" in q
+
+    # Construct minimal valid DNS response with 1 A-record (48.102.233.174)
+    header = b"\x00\x00\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00"
+    question = q[12:]
+    answer = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes([48, 102, 233, 174])
+    assert parse_dns_wire_response(header + question + answer) == ["48.102.233.174"]
+
+
+def test_parse_hosts_feed_spotify_ips() -> None:
+    sample = (
+        "# Spotify\n"
+        "217.60.179.6 api.spotify.com\n"
+        "217.60.179.6 open.spotify.com\n"
+        "0.0.0.0 adeventtracker.spotify.com\n"
+        "1.1.1.1 example.com\n"
+    )
+    assert parse_hosts_feed_spotify_ips(sample) == ["217.60.179.6"]

@@ -1,4 +1,4 @@
-"""Minimalist dark PySide6 desktop GUI for Spotify Discord RPC Fix."""
+"""Ultra-clean minimalist dark PySide6 GUI for Spotify Discord RPC Fix."""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QStackedWidget,
+    QStyledItemDelegate,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -94,8 +96,22 @@ def apply_windows_dark_titlebar(hwnd: int) -> None:
         pass
 
 
+class CleanRowDelegate(QStyledItemDelegate):
+    """Custom item delegate that paints a seamless row highlight without Fusion cell artifacts."""
+
+    def paint(self, painter, option, index) -> None:  # type: ignore[override]
+        opt = option
+        if opt.state & QStyle.StateFlag.State_Selected:
+            painter.save()
+            painter.fillRect(opt.rect, QColor(29, 185, 84, 34))
+            painter.restore()
+            opt.state &= ~QStyle.StateFlag.State_Selected
+        opt.state &= ~QStyle.StateFlag.State_HasFocus
+        super().paint(painter, opt, index)
+
+
 class ScanWorker(QObject):
-    """Background worker for DoH candidate discovery and 3-stage IP verification."""
+    """Background worker for SmartDNS/DoH discovery and strict 3-stage IP verification."""
 
     log_message = Signal(str)
     status_text = Signal(str)
@@ -116,15 +132,15 @@ class ScanWorker(QObject):
         try:
             if self.manual_ip:
                 ip = self.manual_ip.strip()
-                self.status_text.emit(f"Проверка IP {ip}...")
-                self.log_message.emit(f"Запущена ручная 3-этапная проверка IP: {ip}")
+                self.status_text.emit(f"Проверка {ip}...")
+                self.log_message.emit(f"Ручная проверка IP: {ip}")
                 res = verify_ip_three_stage(ip, source="Вручную")
                 self.progress_updated.emit(1, 1, res)
                 self.finished.emit([res], False)
                 return
 
-            self.status_text.emit("Поиск кандидатов (встроенная база + DoH Cloudflare/Google)...")
-            self.log_message.emit("Поиск кандидатов IPv4 через встроенную базу SNI и DoH...")
+            self.status_text.emit("Поиск кандидатов (SmartDNS + DoH)...")
+            self.log_message.emit("Поиск кандидатов IPv4...")
             candidates: list[CandidateIP] = fetch_doh_candidates(log_cb=self.log_message.emit)
             self.candidates_ready.emit(candidates)
 
@@ -133,12 +149,12 @@ class ScanWorker(QObject):
                 return
 
             total = len(candidates)
-            self.log_message.emit(f"Найдено уникальных IPv4-кандидатов: {total}. Запуск 3-этапной проверки...")
-            self.status_text.emit(f"Проверка 0 из {total}...")
+            self.log_message.emit(f"Кандидатов: {total}. Запуск 3-этапной проверки...")
+            self.status_text.emit(f"Проверка 0 / {total}")
 
             def on_progress(done: int, tot: int, res: IPCheckResult) -> None:
                 self.progress_updated.emit(done, tot, res)
-                self.status_text.emit(f"Проверено {done} из {tot} · {res.ip} ({res.status_label})")
+                self.status_text.emit(f"Проверка {done} / {tot} · {res.ip}")
 
             results = scan_candidates(
                 candidates,
@@ -172,7 +188,7 @@ class TaskWorker(QObject):
 
 
 class ToastBanner(QFrame):
-    """Smooth non-blocking animated toast notification inside the main window."""
+    """Smooth non-blocking animated toast notification."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -215,8 +231,8 @@ class ToastBanner(QFrame):
 
     def show_toast(self, message: str, success: bool = True, duration_ms: int = 5000) -> None:
         color = PALETTE["status_green"] if success else PALETTE["status_red"]
-        bg = "rgba(29, 185, 84, 0.14)" if success else "rgba(233, 20, 41, 0.14)"
-        border = "rgba(29, 185, 84, 0.45)" if success else "rgba(233, 20, 41, 0.45)"
+        bg = "rgba(29, 185, 84, 0.12)" if success else "rgba(233, 20, 41, 0.12)"
+        border = "rgba(29, 185, 84, 0.40)" if success else "rgba(233, 20, 41, 0.40)"
         self.setStyleSheet(
             f"QFrame#ToastBanner {{ background-color: {bg}; border: 1px solid {border}; border-radius: 10px; }}"
         )
@@ -251,13 +267,13 @@ class ToastBanner(QFrame):
 
 
 class SpotifyFixWindow(QMainWindow):
-    """Minimalist dark Spotify-themed application window."""
+    """Minimalist, uncluttered dark Spotify-themed application window."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
-        self.resize(1020, 720)
-        self.setMinimumSize(900, 620)
+        self.resize(960, 660)
+        self.setMinimumSize(860, 580)
 
         icon_path = get_resource_path("assets/icon.ico")
         if icon_path.exists():
@@ -275,8 +291,7 @@ class SpotifyFixWindow(QMainWindow):
         self._task_worker: TaskWorker | None = None
         self._is_scanning = False
         self._is_busy_task = False
-        self._log_expanded = False
-
+        self._log_count = 0
         self._progress_anim: QPropertyAnimation | None = None
 
         self._build_ui()
@@ -284,8 +299,8 @@ class SpotifyFixWindow(QMainWindow):
         self._refresh_hosts_status()
         self._rebuild_domains_list()
 
-        mode_str = "Администратор" if self._admin_mode else "Обычный режим (UAC при записи)"
-        self._append_log(f"Готово к работе. Режим запуска: {mode_str}.")
+        mode_str = "Админ" if self._admin_mode else "Обычный (UAC)"
+        self._append_log(f"Запуск завершён · Режим: {mode_str}")
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
@@ -308,10 +323,10 @@ class SpotifyFixWindow(QMainWindow):
         self.setCentralWidget(central)
 
         root = QVBoxLayout(central)
-        root.setContentsMargins(22, 18, 22, 18)
-        root.setSpacing(14)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(16)
 
-        # 1. Minimalist Top Bar
+        # 1. Clean Floating Header (no heavy outer box)
         header = QHBoxLayout()
         header.setContentsMargins(2, 0, 2, 0)
         header.setSpacing(12)
@@ -320,29 +335,17 @@ class SpotifyFixWindow(QMainWindow):
         logo_png = get_resource_path("assets/icon.png")
         if logo_png.exists():
             pix = QPixmap(str(logo_png)).scaled(
-                34, 34, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
             )
             logo_label.setPixmap(pix)
-        logo_label.setFixedSize(34, 34)
+        logo_label.setFixedSize(30, 30)
 
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
-        title_row = QHBoxLayout()
-        title_row.setSpacing(8)
         title_lbl = QLabel(APP_NAME)
         title_lbl.setObjectName("AppTitle")
         ver_pill = QLabel(f"v{APP_VERSION}")
         ver_pill.setObjectName("VersionPill")
-        title_row.addWidget(title_lbl)
-        title_row.addWidget(ver_pill)
-        title_row.addStretch(1)
 
-        subtitle_lbl = QLabel("Восстановление Spotify и Discord Rich Presence через чистый маршрут без геоблока")
-        subtitle_lbl.setObjectName("AppSubtitle")
-        title_col.addLayout(title_row)
-        title_col.addWidget(subtitle_lbl)
-
-        self.hosts_badge = QLabel("○ Записи не найдены")
+        self.hosts_badge = QLabel("○ Не применено")
         self.hosts_badge.setObjectName("StatusPillNeutral")
         self.hosts_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -353,125 +356,132 @@ class SpotifyFixWindow(QMainWindow):
             self.admin_btn.setObjectName("AdminPillOk")
             self.admin_btn.setEnabled(False)
         else:
-            self.admin_btn.setText("Повысить права")
+            self.admin_btn.setText("Админ (UAC)")
             self.admin_btn.setObjectName("AdminPillWarn")
-            self.admin_btn.setToolTip("Перезапустить от имени администратора (UAC)")
+            self.admin_btn.setToolTip("Перезапустить с правами администратора")
             self.admin_btn.clicked.connect(self._on_relaunch_admin)
 
         header.addWidget(logo_label)
-        header.addLayout(title_col, 1)
+        header.addWidget(title_lbl)
+        header.addWidget(ver_pill)
+        header.addStretch(1)
         header.addWidget(self.hosts_badge)
         header.addWidget(self.admin_btn)
         root.addLayout(header)
 
-        # 2. Hero Scan Card
-        scan_card = QFrame()
-        scan_card.setObjectName("SurfaceCard")
-        scan_layout = QVBoxLayout(scan_card)
-        scan_layout.setContentsMargins(16, 14, 16, 12)
-        scan_layout.setSpacing(10)
+        # 2. Compact Search & Verification Strip
+        scan_bar = QFrame()
+        scan_bar.setObjectName("SurfaceCard")
+        scan_vbox = QVBoxLayout(scan_bar)
+        scan_vbox.setContentsMargins(12, 12, 12, 0)
+        scan_vbox.setSpacing(10)
 
-        top_controls = QHBoxLayout()
-        top_controls.setSpacing(10)
+        controls_row = QHBoxLayout()
+        controls_row.setSpacing(10)
 
         self.scan_btn = QPushButton("Найти и проверить IP")
         self.scan_btn.setObjectName("PrimaryButton")
         self.scan_btn.setMinimumHeight(40)
-        self.scan_btn.setMinimumWidth(210)
+        self.scan_btn.setMinimumWidth(200)
         self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_btn.clicked.connect(self._on_scan_clicked)
 
         glow = QGraphicsDropShadowEffect(self.scan_btn)
-        glow.setBlurRadius(18)
+        glow.setBlurRadius(20)
         glow.setOffset(0, 2)
-        glow.setColor(QColor(29, 185, 84, 70))
+        glow.setColor(QColor(29, 185, 84, 65))
         self.scan_btn.setGraphicsEffect(glow)
 
         self.manual_ip_input = QLineEdit()
         self.manual_ip_input.setObjectName("DarkInput")
-        self.manual_ip_input.setPlaceholderText("Проверить свой IPv4 (например: 188.130.251.99)")
+        self.manual_ip_input.setPlaceholderText("Свой IPv4 (например: 188.130.251.99)")
         self.manual_ip_input.setMinimumHeight(40)
         self.manual_ip_input.returnPressed.connect(self._on_check_manual_ip)
 
         self.manual_check_btn = QPushButton("Проверить")
         self.manual_check_btn.setObjectName("SecondaryButton")
         self.manual_check_btn.setMinimumHeight(40)
-        self.manual_check_btn.setMinimumWidth(116)
+        self.manual_check_btn.setMinimumWidth(108)
         self.manual_check_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.manual_check_btn.clicked.connect(self._on_check_manual_ip)
 
-        top_controls.addWidget(self.scan_btn)
-        top_controls.addSpacing(4)
-        top_controls.addWidget(self.manual_ip_input, 1)
-        top_controls.addWidget(self.manual_check_btn)
-        scan_layout.addLayout(top_controls)
+        controls_row.addWidget(self.scan_btn)
+        controls_row.addWidget(self.manual_ip_input, 1)
+        controls_row.addWidget(self.manual_check_btn)
+        scan_vbox.addLayout(controls_row)
 
-        progress_row = QHBoxLayout()
-        progress_row.setSpacing(12)
         self.progress_bar = QProgressBar()
-        self.progress_bar.setObjectName("SpotifyProgress")
+        self.progress_bar.setObjectName("HairlineProgress")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(4)
+        self.progress_bar.setFixedHeight(3)
+        scan_vbox.addWidget(self.progress_bar)
 
-        self.progress_label = QLabel("Готово к запуску 3-этапной проверки (TCP → TLS SNI → Spotify API)")
-        self.progress_label.setObjectName("MutedText")
+        root.addWidget(scan_bar)
 
-        progress_row.addWidget(self.progress_bar, 1)
-        progress_row.addWidget(self.progress_label)
-        scan_layout.addLayout(progress_row)
-        root.addWidget(scan_card)
-
-        # 3. Minimalist Segmented Navigation + Stacked Views
+        # 3. Clean Segmented Nav + Status Line
         nav_row = QHBoxLayout()
-        nav_row.setSpacing(8)
+        nav_row.setSpacing(10)
 
         seg_box = QFrame()
         seg_box.setObjectName("SegmentContainer")
         seg_layout = QHBoxLayout(seg_box)
-        seg_layout.setContentsMargins(4, 4, 4, 4)
-        seg_layout.setSpacing(4)
+        seg_layout.setContentsMargins(3, 3, 3, 3)
+        seg_layout.setSpacing(3)
 
-        self.tab_results_btn = QPushButton("Результаты проверки")
+        self.tab_results_btn = QPushButton("Результаты")
         self.tab_results_btn.setObjectName("SegmentButton")
         self.tab_results_btn.setCheckable(True)
         self.tab_results_btn.setChecked(True)
         self.tab_results_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.tab_domains_btn = QPushButton(f"Домены Spotify · {len(self._domains_map)}")
+        self.tab_domains_btn = QPushButton(f"Домены · {len(self._domains_map)}")
         self.tab_domains_btn.setObjectName("SegmentButton")
         self.tab_domains_btn.setCheckable(True)
         self.tab_domains_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.tab_log_btn = QPushButton("Журнал")
+        self.tab_log_btn.setObjectName("SegmentButton")
+        self.tab_log_btn.setCheckable(True)
+        self.tab_log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         self._nav_group.addButton(self.tab_results_btn, 0)
         self._nav_group.addButton(self.tab_domains_btn, 1)
+        self._nav_group.addButton(self.tab_log_btn, 2)
         self._nav_group.idClicked.connect(self._on_switch_view)
 
         seg_layout.addWidget(self.tab_results_btn)
         seg_layout.addWidget(self.tab_domains_btn)
+        seg_layout.addWidget(self.tab_log_btn)
 
-        self.summary_hint = QLabel("Рабочие адреса автоматически поднимаются наверх")
-        self.summary_hint.setObjectName("DimHint")
+        self.progress_label = QLabel("Готово к проверке")
+        self.progress_label.setObjectName("DimHint")
 
         nav_row.addWidget(seg_box)
         nav_row.addStretch(1)
-        nav_row.addWidget(self.summary_hint)
+        nav_row.addWidget(self.progress_label)
         root.addLayout(nav_row)
 
-        # Stacked Card Container
+        # 4. Main Workspace Card (Results / Domains / Log)
         content_card = QFrame()
         content_card.setObjectName("SurfaceCard")
         content_layout = QVBoxLayout(content_card)
-        content_layout.setContentsMargins(8, 8, 8, 8)
+        content_layout.setContentsMargins(6, 6, 6, 6)
 
         self.stack = QStackedWidget()
 
-        # View 0: Results Table
+        # Page 0: Clean Results Table + Empty State hint
+        results_page = QWidget()
+        results_vbox = QVBoxLayout(results_page)
+        results_vbox.setContentsMargins(0, 0, 0, 0)
+        results_vbox.setSpacing(0)
+
         self.results_table = QTableWidget(0, 5)
         self.results_table.setObjectName("ResultsTable")
+        self.results_table.setItemDelegate(CleanRowDelegate(self.results_table))
         self.results_table.setHorizontalHeaderLabels([
             "IP-АДРЕС",
             "ПИНГ",
@@ -484,7 +494,7 @@ class SpotifyFixWindow(QMainWindow):
         self.results_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.results_table.setShowGrid(False)
         self.results_table.verticalHeader().setVisible(False)
-        self.results_table.verticalHeader().setDefaultSectionSize(42)
+        self.results_table.verticalHeader().setDefaultSectionSize(44)
         self.results_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         hv = self.results_table.horizontalHeader()
@@ -493,14 +503,16 @@ class SpotifyFixWindow(QMainWindow):
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.results_table.setColumnWidth(0, 275)
+        self.results_table.setColumnWidth(0, 240)
         self.results_table.itemSelectionChanged.connect(self._on_table_selection_changed)
-        self.stack.addWidget(self.results_table)
 
-        # View 1: Domains Manager
+        results_vbox.addWidget(self.results_table)
+        self.stack.addWidget(results_page)
+
+        # Page 1: Domains Manager
         domains_page = QWidget()
         domains_layout = QVBoxLayout(domains_page)
-        domains_layout.setContentsMargins(6, 6, 6, 6)
+        domains_layout.setContentsMargins(8, 8, 8, 8)
         domains_layout.setSpacing(10)
 
         dom_toolbar = QHBoxLayout()
@@ -517,13 +529,13 @@ class SpotifyFixWindow(QMainWindow):
         add_dom_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         add_dom_btn.clicked.connect(self._on_add_domain)
 
-        enable_all_btn = QPushButton("Включить все")
+        enable_all_btn = QPushButton("Все")
         enable_all_btn.setObjectName("GhostButton")
         enable_all_btn.setMinimumHeight(36)
         enable_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         enable_all_btn.clicked.connect(self._on_enable_all_domains)
 
-        reset_dom_btn = QPushButton("По умолчанию")
+        reset_dom_btn = QPushButton("Сброс")
         reset_dom_btn.setObjectName("GhostButton")
         reset_dom_btn.setMinimumHeight(36)
         reset_dom_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -542,91 +554,80 @@ class SpotifyFixWindow(QMainWindow):
         self._domain_container.setObjectName("DomainListContainer")
         self._domain_list_layout = QVBoxLayout(self._domain_container)
         self._domain_list_layout.setContentsMargins(2, 2, 6, 2)
-        self._domain_list_layout.setSpacing(6)
+        self._domain_list_layout.setSpacing(5)
         scroll.setWidget(self._domain_container)
         domains_layout.addWidget(scroll, 1)
 
         self.stack.addWidget(domains_page)
+
+        # Page 2: Clean Activity Log
+        log_page = QWidget()
+        log_layout = QVBoxLayout(log_page)
+        log_layout.setContentsMargins(8, 8, 8, 8)
+        log_layout.setSpacing(8)
+
+        log_top = QHBoxLayout()
+        log_lbl = QLabel("Журнал операций")
+        log_lbl.setObjectName("DimHint")
+        clear_log_btn = QPushButton("Очистить журнал")
+        clear_log_btn.setObjectName("GhostButton")
+        clear_log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_log_btn.clicked.connect(self._on_clear_log)
+        log_top.addWidget(log_lbl)
+        log_top.addStretch(1)
+        log_top.addWidget(clear_log_btn)
+
+        self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("LogBox")
+        self.log_view.setReadOnly(True)
+        self.log_view.setFont(QFont("Consolas", 9))
+
+        log_layout.addLayout(log_top)
+        log_layout.addWidget(self.log_view, 1)
+        self.stack.addWidget(log_page)
+
         content_layout.addWidget(self.stack)
         root.addWidget(content_card, 1)
 
-        # Non-blocking smooth inline Toast Banner
+        # Smooth non-blocking Toast Banner
         self.toast = ToastBanner(self)
         root.addWidget(self.toast)
 
-        # 4. Action Dock
-        actions_card = QFrame()
-        actions_card.setObjectName("SurfaceCard")
-        actions_layout = QHBoxLayout(actions_card)
-        actions_layout.setContentsMargins(14, 10, 14, 10)
-        actions_layout.setSpacing(10)
+        # 5. Clean Bottom Action Bar (floating buttons, no nested outer box)
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, 0, 0, 0)
+        actions_row.setSpacing(10)
 
-        self.apply_btn = QPushButton("Применить выбранный IP в hosts")
+        self.apply_btn = QPushButton("Применить выбранный IP")
         self.apply_btn.setObjectName("PrimaryButton")
-        self.apply_btn.setMinimumHeight(38)
+        self.apply_btn.setMinimumHeight(40)
         self.apply_btn.setEnabled(False)
         self.apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.apply_btn.clicked.connect(self._on_apply_hosts)
 
         self.clear_btn = QPushButton("Очистить hosts")
         self.clear_btn.setObjectName("DangerOutlineButton")
-        self.clear_btn.setMinimumHeight(38)
+        self.clear_btn.setMinimumHeight(40)
         self.clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clear_btn.clicked.connect(self._on_clear_hosts)
 
         self.open_hosts_btn = QPushButton("Открыть hosts")
-        self.open_hosts_btn.setObjectName("SecondaryButton")
-        self.open_hosts_btn.setMinimumHeight(38)
+        self.open_hosts_btn.setObjectName("GhostButton")
+        self.open_hosts_btn.setMinimumHeight(40)
         self.open_hosts_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_hosts_btn.clicked.connect(self._on_open_hosts)
 
         self.restart_spotify_btn = QPushButton("Перезапустить Spotify")
         self.restart_spotify_btn.setObjectName("SecondaryButton")
-        self.restart_spotify_btn.setMinimumHeight(38)
+        self.restart_spotify_btn.setMinimumHeight(40)
         self.restart_spotify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.restart_spotify_btn.clicked.connect(self._on_restart_spotify)
 
-        actions_layout.addWidget(self.apply_btn, 3)
-        actions_layout.addWidget(self.clear_btn, 2)
-        actions_layout.addWidget(self.open_hosts_btn, 1)
-        actions_layout.addWidget(self.restart_spotify_btn, 2)
-        root.addWidget(actions_card)
-
-        # 5. Compact Collapsible Activity Log Strip
-        log_card = QFrame()
-        log_card.setObjectName("SurfaceCard")
-        log_layout = QVBoxLayout(log_card)
-        log_layout.setContentsMargins(14, 8, 14, 8)
-        log_layout.setSpacing(6)
-
-        log_header = QHBoxLayout()
-        log_title = QLabel("Журнал событий")
-        log_title.setObjectName("SectionLabel")
-
-        self.toggle_log_btn = QPushButton("Развернуть")
-        self.toggle_log_btn.setObjectName("LinkButton")
-        self.toggle_log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.toggle_log_btn.clicked.connect(self._on_toggle_log_size)
-
-        clear_log_btn = QPushButton("Очистить")
-        clear_log_btn.setObjectName("LinkButton")
-        clear_log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        clear_log_btn.clicked.connect(self._on_clear_log)
-
-        log_header.addWidget(log_title)
-        log_header.addStretch(1)
-        log_header.addWidget(self.toggle_log_btn)
-        log_header.addWidget(clear_log_btn)
-
-        self.log_view = QPlainTextEdit()
-        self.log_view.setObjectName("LogBox")
-        self.log_view.setReadOnly(True)
-        self.log_view.setFixedHeight(74)
-        self.log_view.setFont(QFont("Consolas", 9))
-
-        log_layout.addLayout(log_header)
-        log_layout.addWidget(self.log_view)
-        root.addWidget(log_card)
+        actions_row.addWidget(self.apply_btn, 3)
+        actions_row.addWidget(self.clear_btn, 2)
+        actions_row.addWidget(self.open_hosts_btn, 1)
+        actions_row.addWidget(self.restart_spotify_btn, 2)
+        root.addLayout(actions_row)
 
     def _apply_stylesheet(self) -> None:
         p = PALETTE
@@ -646,14 +647,14 @@ class SpotifyFixWindow(QMainWindow):
             QFrame#SegmentContainer {{
                 background-color: {p["bg_card"]};
                 border: 1px solid {p["border"]};
-                border-radius: 11px;
+                border-radius: 10px;
             }}
             QPushButton#SegmentButton {{
                 background-color: transparent;
                 color: {p["text_secondary"]};
                 border: none;
-                border-radius: 8px;
-                padding: 7px 16px;
+                border-radius: 7px;
+                padding: 6px 14px;
                 font-size: 12px;
                 font-weight: 600;
             }}
@@ -666,7 +667,7 @@ class SpotifyFixWindow(QMainWindow):
             }}
             QLabel#AppTitle {{
                 color: {p["text_primary"]};
-                font-size: 17px;
+                font-size: 16px;
                 font-weight: 700;
                 letter-spacing: -0.2px;
             }}
@@ -674,45 +675,30 @@ class SpotifyFixWindow(QMainWindow):
                 background-color: {p["bg_elevated"]};
                 color: {p["text_secondary"]};
                 border: 1px solid {p["border"]};
-                border-radius: 8px;
+                border-radius: 7px;
                 padding: 1px 7px;
                 font-size: 11px;
                 font-weight: 600;
             }}
-            QLabel#AppSubtitle {{
-                color: {p["text_secondary"]};
-                font-size: 12px;
-            }}
-            QLabel#SectionLabel {{
-                color: {p["text_secondary"]};
-                font-size: 11px;
-                font-weight: 700;
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
-            }}
-            QLabel#MutedText {{
-                color: {p["text_secondary"]};
-                font-size: 12px;
-            }}
             QLabel#DimHint {{
-                color: {p["text_muted"]};
+                color: {p["text_secondary"]};
                 font-size: 12px;
             }}
             QLabel#StatusPillActive {{
-                background-color: rgba(29, 185, 84, 0.13);
+                background-color: rgba(29, 185, 84, 0.12);
                 color: {p["status_green"]};
-                border: 1px solid rgba(29, 185, 84, 0.35);
-                border-radius: 14px;
-                padding: 5px 12px;
+                border: 1px solid rgba(29, 185, 84, 0.32);
+                border-radius: 13px;
+                padding: 4px 11px;
                 font-size: 12px;
                 font-weight: 600;
             }}
             QLabel#StatusPillWarn {{
-                background-color: rgba(245, 155, 35, 0.13);
+                background-color: rgba(245, 155, 35, 0.12);
                 color: {p["status_yellow"]};
-                border: 1px solid rgba(245, 155, 35, 0.35);
-                border-radius: 14px;
-                padding: 5px 12px;
+                border: 1px solid rgba(245, 155, 35, 0.32);
+                border-radius: 13px;
+                padding: 4px 11px;
                 font-size: 12px;
                 font-weight: 600;
             }}
@@ -720,37 +706,37 @@ class SpotifyFixWindow(QMainWindow):
                 background-color: {p["bg_elevated"]};
                 color: {p["text_secondary"]};
                 border: 1px solid {p["border"]};
-                border-radius: 14px;
-                padding: 5px 12px;
+                border-radius: 13px;
+                padding: 4px 11px;
                 font-size: 12px;
                 font-weight: 600;
             }}
             QPushButton#AdminPillOk {{
-                background-color: rgba(29, 185, 84, 0.12);
+                background-color: rgba(29, 185, 84, 0.10);
                 color: {p["status_green"]};
-                border: 1px solid rgba(29, 185, 84, 0.32);
-                border-radius: 14px;
-                padding: 5px 12px;
+                border: 1px solid rgba(29, 185, 84, 0.28);
+                border-radius: 13px;
+                padding: 4px 11px;
                 font-size: 12px;
                 font-weight: 600;
             }}
             QPushButton#AdminPillWarn {{
-                background-color: rgba(245, 155, 35, 0.12);
+                background-color: rgba(245, 155, 35, 0.10);
                 color: {p["status_yellow"]};
-                border: 1px solid rgba(245, 155, 35, 0.35);
-                border-radius: 14px;
-                padding: 5px 12px;
+                border: 1px solid rgba(245, 155, 35, 0.32);
+                border-radius: 13px;
+                padding: 4px 11px;
                 font-size: 12px;
                 font-weight: 600;
             }}
             QPushButton#AdminPillWarn:hover {{
-                background-color: rgba(245, 155, 35, 0.22);
+                background-color: rgba(245, 155, 35, 0.20);
             }}
             QPushButton#PrimaryButton {{
                 background-color: {p["accent"]};
-                color: #05130A;
+                color: #041209;
                 border: none;
-                border-radius: 11px;
+                border-radius: 10px;
                 padding: 8px 18px;
                 font-size: 13px;
                 font-weight: 700;
@@ -762,21 +748,21 @@ class SpotifyFixWindow(QMainWindow):
                 background-color: {p["accent_pressed"]};
             }}
             QPushButton#PrimaryButton:disabled {{
-                background-color: #1D1D24;
+                background-color: #191920;
                 color: {p["text_muted"]};
             }}
             QPushButton#SecondaryButton {{
                 background-color: {p["bg_elevated"]};
                 color: {p["text_primary"]};
                 border: 1px solid {p["border_strong"]};
-                border-radius: 11px;
+                border-radius: 10px;
                 padding: 7px 14px;
                 font-size: 12px;
                 font-weight: 600;
             }}
             QPushButton#SecondaryButton:hover {{
                 background-color: {p["bg_hover"]};
-                border-color: #444454;
+                border-color: #3E3E4C;
             }}
             QPushButton#SecondaryButton:disabled {{
                 color: {p["text_muted"]};
@@ -789,22 +775,24 @@ class SpotifyFixWindow(QMainWindow):
                 border-radius: 10px;
                 padding: 6px 12px;
                 font-size: 12px;
+                font-weight: 500;
             }}
             QPushButton#GhostButton:hover {{
                 color: {p["text_primary"]};
                 background-color: {p["bg_elevated"]};
+                border-color: {p["border_strong"]};
             }}
             QPushButton#DangerOutlineButton {{
-                background-color: rgba(233, 20, 41, 0.08);
+                background-color: rgba(233, 20, 41, 0.06);
                 color: #FF6E7A;
-                border: 1px solid rgba(233, 20, 41, 0.35);
-                border-radius: 11px;
+                border: 1px solid rgba(233, 20, 41, 0.30);
+                border-radius: 10px;
                 padding: 8px 14px;
                 font-size: 12px;
                 font-weight: 600;
             }}
             QPushButton#DangerOutlineButton:hover {{
-                background-color: rgba(233, 20, 41, 0.18);
+                background-color: rgba(233, 20, 41, 0.16);
                 border-color: {p["status_red"]};
                 color: #FFFFFF;
             }}
@@ -834,38 +822,35 @@ class SpotifyFixWindow(QMainWindow):
             QLineEdit#DarkInput:focus {{
                 border-color: {p["accent"]};
             }}
-            QProgressBar#SpotifyProgress {{
-                background-color: {p["bg_elevated"]};
+            QProgressBar#HairlineProgress {{
+                background-color: transparent;
                 border: none;
-                border-radius: 2px;
+                border-radius: 1px;
             }}
-            QProgressBar#SpotifyProgress::chunk {{
+            QProgressBar#HairlineProgress::chunk {{
                 background-color: {p["accent"]};
-                border-radius: 2px;
+                border-radius: 1px;
             }}
             QTableWidget#ResultsTable {{
                 background-color: transparent;
                 color: {p["text_primary"]};
                 border: none;
                 outline: 0;
-                selection-background-color: rgba(29, 185, 84, 0.14);
+                selection-background-color: transparent;
                 selection-color: {p["text_primary"]};
             }}
             QTableWidget#ResultsTable::item {{
                 padding: 6px 12px;
-                border-top: none;
-                border-left: none;
-                border-right: none;
-                border-bottom: 1px solid #1B1B22;
+                border: none;
+                border-bottom: 1px solid #18181F;
             }}
             QTableWidget#ResultsTable::item:selected {{
-                background-color: rgba(29, 185, 84, 0.15);
-                border-top: none;
-                border-left: none;
-                border-right: none;
+                background-color: rgba(29, 185, 84, 0.13);
+                border: none;
+                border-bottom: 1px solid rgba(29, 185, 84, 0.25);
             }}
             QHeaderView::section {{
-                background-color: {p["bg_elevated"]};
+                background-color: transparent;
                 color: {p["text_muted"]};
                 border: none;
                 border-bottom: 1px solid {p["border"]};
@@ -900,22 +885,22 @@ class SpotifyFixWindow(QMainWindow):
             QPlainTextEdit#LogBox {{
                 background-color: #0D0D10;
                 color: {p["text_secondary"]};
-                border: 1px solid #1B1B22;
-                border-radius: 9px;
-                padding: 6px 8px;
+                border: 1px solid {p["border"]};
+                border-radius: 10px;
+                padding: 8px 10px;
             }}
             QScrollBar:vertical {{
                 background: transparent;
-                width: 7px;
+                width: 6px;
                 margin: 2px;
             }}
             QScrollBar::handle:vertical {{
-                background: #2C2C36;
+                background: #2A2A34;
                 border-radius: 3px;
                 min-height: 24px;
             }}
             QScrollBar::handle:vertical:hover {{
-                background: #424252;
+                background: #40404E;
             }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
                 height: 0px;
@@ -935,9 +920,6 @@ class SpotifyFixWindow(QMainWindow):
                 padding: 6px 16px;
                 min-width: 76px;
             }}
-            QMessageBox QPushButton:hover {{
-                background-color: {p["bg_hover"]};
-            }}
             """
         )
 
@@ -946,19 +928,17 @@ class SpotifyFixWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
 
     @Slot()
-    def _on_toggle_log_size(self) -> None:
-        self._log_expanded = not self._log_expanded
-        self.log_view.setFixedHeight(160 if self._log_expanded else 74)
-        self.toggle_log_btn.setText("Свернуть" if self._log_expanded else "Развернуть")
-
-    @Slot()
     def _on_clear_log(self) -> None:
         self.log_view.clear()
+        self._log_count = 0
+        self.tab_log_btn.setText("Журнал")
 
     @Slot(str)
     def _append_log(self, message: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
         self.log_view.appendPlainText(f"[{ts}] {message}")
+        self._log_count += 1
+        self.tab_log_btn.setText(f"Журнал · {self._log_count}")
 
     def _animate_progress(self, target_val: int) -> None:
         if self.progress_bar.maximum() == 0:
@@ -966,7 +946,7 @@ class SpotifyFixWindow(QMainWindow):
         if self._progress_anim is not None:
             self._progress_anim.stop()
         anim = QPropertyAnimation(self.progress_bar, b"value", self)
-        anim.setDuration(160)
+        anim.setDuration(150)
         anim.setStartValue(self.progress_bar.value())
         anim.setEndValue(target_val)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -976,14 +956,17 @@ class SpotifyFixWindow(QMainWindow):
     def _refresh_hosts_status(self) -> None:
         status = inspect_hosts(known_domains=self._domains_map.keys())
         if status.active_ip:
-            self.hosts_badge.setText(f"● {status.active_ip} ({len(status.block_domains)})")
+            self.hosts_badge.setText(f"● {status.active_ip}")
             self.hosts_badge.setObjectName("StatusPillActive")
+            self.hosts_badge.setToolTip(f"Фикс активен для {len(status.block_domains)} доменов")
         elif status.external_spotify_lines:
-            self.hosts_badge.setText(f"● Найдены сторонние записи ({len(status.external_spotify_lines)})")
+            self.hosts_badge.setText(f"● Сторонние ({len(status.external_spotify_lines)})")
             self.hosts_badge.setObjectName("StatusPillWarn")
+            self.hosts_badge.setToolTip("Найдены сторонние записи Spotify в hosts")
         else:
-            self.hosts_badge.setText("○ Записи Spotify не найдены")
+            self.hosts_badge.setText("○ Не применено")
             self.hosts_badge.setObjectName("StatusPillNeutral")
+            self.hosts_badge.setToolTip("Записи Spotify в файле hosts не найдены")
         self.hosts_badge.style().unpolish(self.hosts_badge)
         self.hosts_badge.style().polish(self.hosts_badge)
 
@@ -1009,7 +992,7 @@ class SpotifyFixWindow(QMainWindow):
             row_layout.addWidget(cb, 1)
 
             if domain in self._custom_domains:
-                tag = QLabel("Пользовательский")
+                tag = QLabel("Свой")
                 tag.setStyleSheet(f"color: {PALETTE['accent']}; font-size: 11px; border: none;")
                 del_btn = QPushButton("Удалить")
                 del_btn.setObjectName("LinkButton")
@@ -1017,10 +1000,6 @@ class SpotifyFixWindow(QMainWindow):
                 del_btn.clicked.connect(lambda _=False, d=domain: self._on_remove_custom_domain(d))
                 row_layout.addWidget(tag)
                 row_layout.addWidget(del_btn)
-            else:
-                tag = QLabel("Базовый")
-                tag.setStyleSheet(f"color: {PALETTE['text_muted']}; font-size: 11px; border: none;")
-                row_layout.addWidget(tag)
 
             self._domain_list_layout.addWidget(row)
 
@@ -1030,7 +1009,7 @@ class SpotifyFixWindow(QMainWindow):
     def _update_domain_tab_title(self) -> None:
         active = sum(1 for v in self._domains_map.values() if v)
         total = len(self._domains_map)
-        self.tab_domains_btn.setText(f"Домены Spotify · {active}/{total}")
+        self.tab_domains_btn.setText(f"Домены · {active}/{total}")
 
     def _persist_domains(self) -> None:
         save_domain_settings(self._domains_map, self._custom_domains)
@@ -1060,7 +1039,7 @@ class SpotifyFixWindow(QMainWindow):
         self.domain_input.clear()
         self._persist_domains()
         self._rebuild_domains_list()
-        self._append_log(f"Добавлен пользовательский домен: {raw}")
+        self._append_log(f"Добавлен домен: {raw}")
         self.toast.show_toast(f"Домен {raw} добавлен", success=True)
 
     def _on_remove_custom_domain(self, domain: str) -> None:
@@ -1069,7 +1048,7 @@ class SpotifyFixWindow(QMainWindow):
             self._custom_domains.remove(domain)
         self._persist_domains()
         self._rebuild_domains_list()
-        self._append_log(f"Удалён пользовательский домен: {domain}")
+        self._append_log(f"Удалён домен: {domain}")
 
     @Slot()
     def _on_enable_all_domains(self) -> None:
@@ -1084,8 +1063,8 @@ class SpotifyFixWindow(QMainWindow):
         self._custom_domains = []
         self._persist_domains()
         self._rebuild_domains_list()
-        self._append_log("Список доменов сброшен по умолчанию (16 доменов).")
-        self.toast.show_toast("Список доменов сброшен по умолчанию", success=True)
+        self._append_log("Домены сброшены по умолчанию (16).")
+        self.toast.show_toast("Домены сброшены по умолчанию", success=True)
 
     def _selected_domains(self) -> list[str]:
         return [d for d, enabled in self._domains_map.items() if enabled]
@@ -1106,7 +1085,7 @@ class SpotifyFixWindow(QMainWindow):
         if self._is_scanning:
             if self._scan_worker is not None:
                 self._scan_worker.stop()
-            self.progress_label.setText("Остановка проверки...")
+            self.progress_label.setText("Остановка...")
             return
 
         self.tab_results_btn.setChecked(True)
@@ -1123,7 +1102,7 @@ class SpotifyFixWindow(QMainWindow):
             return
         ip = self.manual_ip_input.text().strip()
         if not is_valid_public_ipv4(ip):
-            self.toast.show_toast("Введите корректный публичный IPv4-адрес (например: 188.130.251.99).", success=False)
+            self.toast.show_toast("Введите корректный публичный IPv4 (например: 188.130.251.99).", success=False)
             return
         self.tab_results_btn.setChecked(True)
         self.stack.setCurrentIndex(0)
@@ -1163,7 +1142,7 @@ class SpotifyFixWindow(QMainWindow):
                 tls_detail="...",
                 api_detail="...",
                 status=CheckStatus.CHECKING,
-                status_label="В очереди...",
+                status_label="Проверка",
             )
         self._render_results_table()
 
@@ -1192,15 +1171,20 @@ class SpotifyFixWindow(QMainWindow):
         )
 
         if stopped:
-            self.progress_label.setText("Проверка остановлена пользователем")
-            self._append_log("Проверка остановлена пользователем.")
+            self.progress_label.setText("Остановлено")
+            self._append_log("Проверка остановлена.")
         elif working:
             best = working[0]
-            self.progress_label.setText(f"Готово · рабочих IP: {len(working)}, лучший: {best.ip} ({best.tcp_detail})")
-            self._append_log(f"Проверка завершена. Рабочих IP: {len(working)}. Лучший: {best.ip} ({best.tcp_detail}).")
+            self.progress_label.setText(f"Найдено рабочих: {len(working)} · Лучший: {best.ip} ({best.tcp_detail})")
+            self._append_log(f"Найдено рабочих IP: {len(working)}. Лучший: {best.ip} ({best.tcp_detail}).")
         else:
-            self.progress_label.setText("Рабочих IP без геоблока не найдено")
-            self._append_log("Рабочих IP без геоблока не найдено. Вставьте свежий IP вручную для проверки.")
+            self.progress_label.setText("Рабочих SNI-прокси без геоблока не найдено")
+            self._append_log("Универсальных SNI-прокси без геоблока не найдено.")
+            self.toast.show_toast(
+                "Ни один IP не прошёл полную проверку без геоблока. Если используется zapret — включите его перед сканированием или проверьте свежий SNI-IP вручную.",
+                success=False,
+                duration_ms=7500,
+            )
 
     def _render_results_table(self, auto_select_best: bool = False) -> None:
         selected_ip = self._get_selected_ip()
@@ -1214,7 +1198,12 @@ class SpotifyFixWindow(QMainWindow):
             best_row_idx: int | None = None
 
             for row_idx, res in enumerate(items):
-                short_src = res.source.replace("DoH Cloudflare", "CF").replace("DoH Google", "Google")
+                short_src = (
+                    res.source.replace("DoH Cloudflare", "CF")
+                    .replace("DoH Google", "Google")
+                    .replace("SmartDNS malw.link", "malw")
+                    .replace("GitHub malw.link", "GH")
+                )
                 ip_item = QTableWidgetItem(f"{res.ip}  ·  {short_src}")
                 ip_item.setToolTip(f"{res.ip} ({res.source})")
                 ip_item.setData(Qt.ItemDataRole.UserRole, res.ip)
@@ -1240,7 +1229,7 @@ class SpotifyFixWindow(QMainWindow):
                     color = QColor(PALETTE["status_green"])
                     if best_row_idx is None:
                         best_row_idx = row_idx
-                elif res.status == CheckStatus.CHECKING:
+                elif res.status in (CheckStatus.CHECKING, CheckStatus.PARTIAL):
                     color = QColor(PALETTE["status_yellow"])
                 else:
                     color = QColor(PALETTE["status_red"])
@@ -1289,9 +1278,9 @@ class SpotifyFixWindow(QMainWindow):
         ip = self._get_selected_ip()
         self.apply_btn.setEnabled(bool(ip) and not self._is_busy_task)
         if ip:
-            self.apply_btn.setText(f"Применить {ip} в hosts")
+            self.apply_btn.setText(f"Применить {ip}")
         else:
-            self.apply_btn.setText("Применить выбранный IP в hosts")
+            self.apply_btn.setText("Применить выбранный IP")
 
     def _run_background_task(self, task_kind: str, fn: Callable[[], tuple[bool, str]]) -> None:
         if self._is_busy_task:
@@ -1340,16 +1329,17 @@ class SpotifyFixWindow(QMainWindow):
             return
         domains = self._selected_domains()
         if not domains:
-            self.toast.show_toast("Выберите хотя бы один домен во вкладке «Домены Spotify».", success=False)
+            self.toast.show_toast("Выберите хотя бы один домен во вкладке «Домены».", success=False)
             return
 
         res = self._results_by_ip.get(ip)
         if res and res.status != CheckStatus.WORKING:
             reply = QMessageBox.question(
                 self,
-                "IP не прошёл проверку",
-                f"IP-адрес {ip} имеет статус «{res.status_label}».\n"
-                "Вы уверены, что хотите прописать его в файл hosts?",
+                "IP не прошёл полную проверку",
+                f"IP-адрес {ip} имеет статус «{res.status_label}» ({res.api_detail}).\n"
+                "Запись этого IP в hosts может нарушить работу Spotify.\n"
+                "Всё равно применить?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
@@ -1360,7 +1350,7 @@ class SpotifyFixWindow(QMainWindow):
                 return apply_spotify_hosts(ip, domains)
             return run_elevated_hosts_action("apply", ip_address=ip, domains=domains)
 
-        self._append_log(f"Применение IP {ip} в файл hosts ({len(domains)} доменов)...")
+        self._append_log(f"Применение IP {ip} ({len(domains)} дом.)...")
         self._run_background_task("hosts", job)
 
     @Slot()
@@ -1370,7 +1360,7 @@ class SpotifyFixWindow(QMainWindow):
                 return clear_spotify_hosts()
             return run_elevated_hosts_action("clear")
 
-        self._append_log("Очистка блока SPOTIFY-RPC-FIX из файла hosts...")
+        self._append_log("Очистка hosts...")
         self._run_background_task("hosts", job)
 
     @Slot()
@@ -1382,7 +1372,7 @@ class SpotifyFixWindow(QMainWindow):
 
     @Slot()
     def _on_restart_spotify(self) -> None:
-        self._append_log("Перезапуск клиента Spotify...")
+        self._append_log("Перезапуск Spotify...")
         self._run_background_task("spotify", restart_spotify)
 
     @Slot()
@@ -1390,7 +1380,7 @@ class SpotifyFixWindow(QMainWindow):
         if relaunch_as_admin():
             self.close()
         else:
-            msg = "Перезапуск с правами администратора отменён пользователем."
+            msg = "Перезапуск с правами администратора отменён."
             self._append_log(msg)
             self.toast.show_toast(msg, success=False)
 
@@ -1398,7 +1388,7 @@ class SpotifyFixWindow(QMainWindow):
 def run_gui() -> int:
     """Create Qt application and start the main event loop."""
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SpotifyDiscordRPCFix.App.1.1")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SpotifyDiscordRPCFix.App.1.2")
     except Exception:
         pass
 
