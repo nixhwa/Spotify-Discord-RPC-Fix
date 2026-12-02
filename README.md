@@ -4,6 +4,12 @@
 
 Главная задача утилиты — восстановить стабильную работу десктопного клиента Spotify и корректное отображение статуса прослушивания (**Discord Rich Presence / Spotify Activity**) в Discord.
 
+## Скачать готовую программу
+
+Скачайте готовый автономный файл **`Spotify-Discord-RPC-Fix.exe`** (не требует установки Python и библиотек):
+
+- 👉 **[Последний релиз на GitHub (Releases)](https://github.com/nixhwa/Spotify-Discord-RPC-Fix/releases/latest)**
+
 ---
 
 ## Почему пропадает активность Spotify в Discord?
