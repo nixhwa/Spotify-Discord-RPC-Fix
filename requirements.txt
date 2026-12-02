@@ -1,0 +1,6 @@
+PySide6-Essentials>=6.8.0
+httpx>=0.28.0
+pillow>=11.0.0
+pyinstaller>=6.11.0
+pytest>=8.0.0
+
