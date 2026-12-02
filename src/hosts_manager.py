@@ -315,6 +315,26 @@ def open_hosts_in_editor(hosts_path: Path = HOSTS_PATH) -> tuple[bool, str]:
         return False, f"Не удалось открыть hosts: {exc}"
 
 
+class _SHELLEXECUTEINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_ulong),
+        ("fMask", ctypes.c_ulong),
+        ("hwnd", ctypes.c_void_p),
+        ("lpVerb", ctypes.c_wchar_p),
+        ("lpFile", ctypes.c_wchar_p),
+        ("lpParameters", ctypes.c_wchar_p),
+        ("lpDirectory", ctypes.c_wchar_p),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", ctypes.c_void_p),
+        ("lpIDList", ctypes.c_void_p),
+        ("lpClass", ctypes.c_wchar_p),
+        ("hkeyClass", ctypes.c_void_p),
+        ("dwHotKey", ctypes.c_ulong),
+        ("hIconOrMonitor", ctypes.c_void_p),
+        ("hProcess", ctypes.c_void_p),
+    ]
+
+
 def _build_elevation_command_args(extra_args: list[str]) -> str:
     """Build Windows ShellExecuteW lpParameters string for script or frozen exe."""
     if getattr(sys, "frozen", False):
@@ -336,12 +356,17 @@ def run_elevated_hosts_action(
     action: str,
     ip_address: str | None = None,
     domains: list[str] | None = None,
-    timeout_sec: float = 20.0,
+    timeout_sec: float = 45.0,
 ) -> tuple[bool, str]:
     """Execute apply/clear hosts operation via UAC-elevated helper invocation of this app.
 
-    Preserves the current non-elevated GUI session and scan results without PermissionError.
+    Uses ShellExecuteExW with SEE_MASK_NOCLOSEPROCESS so UAC cancellation and child exit
+    are detected immediately without hanging or crashing.
     """
+    see_mask_nocloseprocess = 0x00000040
+    error_cancelled = 1223
+    wait_object_0 = 0x00000000
+
     with tempfile.TemporaryDirectory(prefix="spotify_rpc_fix_") as tmp_dir:
         tmp = Path(tmp_dir)
         payload_path = tmp / "payload.json"
@@ -355,19 +380,54 @@ def run_elevated_hosts_action(
         payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
         params = _build_elevation_command_args(["--elevated-task", str(payload_path)])
-        ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 0)
-        if int(ret) <= 32:
-            return False, "Запрос прав администратора (UAC) отклонён пользователем."
+        sei = _SHELLEXECUTEINFOW()
+        sei.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
+        sei.fMask = see_mask_nocloseprocess
+        sei.hwnd = None
+        sei.lpVerb = "runas"
+        sei.lpFile = sys.executable
+        sei.lpParameters = params
+        sei.lpDirectory = None
+        sei.nShow = 0
 
-        deadline = time.monotonic() + timeout_sec
-        while time.monotonic() < deadline:
-            if result_path.exists():
-                try:
-                    data = json.loads(result_path.read_text(encoding="utf-8"))
-                    return bool(data.get("ok", False)), str(data.get("message", ""))
-                except Exception:
-                    pass
-            time.sleep(0.15)
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SHELLEXECUTEINFOW)]
+        shell32.ShellExecuteExW.restype = ctypes.c_bool
+
+        ok_launch = shell32.ShellExecuteExW(ctypes.byref(sei))
+        if not ok_launch:
+            err_code = ctypes.get_last_error()
+            if err_code == error_cancelled:
+                return False, "Запрос прав администратора (UAC) отменён пользователем."
+            return False, f"Не удалось запустить elevated-процесс (код Win32: {err_code})."
+
+        h_proc = sei.hProcess
+        try:
+            deadline = time.monotonic() + timeout_sec
+            while time.monotonic() < deadline:
+                if result_path.exists():
+                    try:
+                        data = json.loads(result_path.read_text(encoding="utf-8"))
+                        return bool(data.get("ok", False)), str(data.get("message", ""))
+                    except Exception:
+                        pass
+                if h_proc:
+                    wait_res = kernel32.WaitForSingleObject(ctypes.c_void_p(h_proc), 100)
+                    if wait_res == wait_object_0:
+                        # Process exited; give filesystem a brief moment to flush result_path
+                        if result_path.exists():
+                            try:
+                                data = json.loads(result_path.read_text(encoding="utf-8"))
+                                return bool(data.get("ok", False)), str(data.get("message", ""))
+                            except Exception:
+                                pass
+                        return False, "Повышенный процесс завершился без отчёта."
+                else:
+                    time.sleep(0.1)
+        finally:
+            if h_proc:
+                kernel32.CloseHandle(ctypes.c_void_p(h_proc))
 
         return False, "Превышено время ожидания elevated-процесса UAC."
 

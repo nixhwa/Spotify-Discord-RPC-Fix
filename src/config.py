@@ -9,21 +9,22 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "Spotify Discord RPC Fix"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
-# Spotify dark theme palette
+# Minimalist deep obsidian + Spotify green palette
 PALETTE = {
-    "bg_main": "#121212",
-    "bg_card": "#181818",
-    "bg_elevated": "#242424",
-    "bg_hover": "#2A2A2A",
-    "border": "#2E2E2E",
+    "bg_main": "#0B0B0E",
+    "bg_card": "#121216",
+    "bg_elevated": "#18181E",
+    "bg_hover": "#212129",
+    "border": "#22222A",
+    "border_strong": "#32323E",
     "accent": "#1DB954",
     "accent_hover": "#1ED760",
     "accent_pressed": "#169C46",
-    "text_primary": "#FFFFFF",
-    "text_secondary": "#B3B3B3",
-    "text_muted": "#727272",
+    "text_primary": "#F4F4F6",
+    "text_secondary": "#9898A6",
+    "text_muted": "#626270",
     "status_green": "#1DB954",
     "status_yellow": "#F59B23",
     "status_red": "#E91429",
